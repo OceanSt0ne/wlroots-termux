@@ -16,7 +16,7 @@ compositor. Upstream project: <https://gitlab.freedesktop.org/wlroots/wlroots>.
 - [Быстрый вариант: готовый пакет](#быстрый-вариант-готовый-пакет)
 - [Сборка из этого репозитория](#сборка-из-этого-репозитория)
   - [1. Зависимости](#1-зависимости)
-  - [2. Конфигурация, сборка и установка](#2-конфигурация-сборка-и-установка)
+  - [2. Сборка и установка](#2-сборка-и-установка)
   - [3. Проверка](#3-проверка)
   - [4. Пересборка и сброс](#4-пересборка-и-сброс)
   - [5. Откат к пакету Termux](#5-откат-к-пакету-termux)
@@ -39,7 +39,7 @@ compositor. Upstream project: <https://gitlab.freedesktop.org/wlroots/wlroots>.
   backend Termux:GUI, исправленные пути Xwayland и курсоров.
 - Все команды рассчитаны на Termux. Префикс установки — `$PREFIX`
   (`/data/data/com.termux/files/usr`), `sudo` не нужен.
-- Сборка проверена: `meson setup` и `ninja` завершаются успешно.
+- Сборка проверена: `./build-termux.sh` завершается успешно (конфигурация, сборка и установка).
 
 ## Зачем нужен этот форк
 
@@ -101,7 +101,7 @@ cd ~/wlroots-termux
 ### 1. Зависимости
 
 ```bash
-apt install x11-repo
+apt install x11-repo tur-repo
 apt install meson ninja clang pkg-config patch git \
   libwayland libwayland-protocols libdrm libxkbcommon libpixman \
   libglvnd-dev mesa-dev vulkan-loader-generic vulkan-headers glslang \
@@ -121,49 +121,52 @@ apt install meson ninja clang pkg-config patch git \
 | `littlecms` | color-management (lcms2) |
 | `termux-gui-c` | библиотека Termux:GUI для бэкенда `termuxgui` |
 
-### 2. Конфигурация, сборка и установка
+### 2. Сборка и установка
 
-В этом окружении каталог `/data/data/com.termux/files/lib` существует с правами
-`000`, из-за чего Meson падает с `PermissionError`. Каталог пустой; достаточно
-выдать владельцу доступ:
+Используйте скрипт:
+
+```bash
+./build-termux.sh
+```
+
+Он:
+- при необходимости удаляет старый `build/` (`rm -rf build`);
+- временно делает `/data/data/com.termux/files/lib` доступным для Meson и
+  восстанавливает его режим при выходе;
+- задаёт `PKG_CONFIG_PATH` / `PKG_CONFIG_LIBDIR` и передаёт
+  `--pkg-config-path`, `--libdir="$PREFIX/lib"`, `--includedir="$PREFIX/include"`;
+- запускает `meson setup build` с
+  `-Dexamples=false -Dxwayland=enabled -Dsession=disabled -Dbackends=x11,termuxgui -Drenderers=gles2,vulkan -Dwerror=false`;
+- выполняет `ninja -C build` и `ninja -C build install`.
+
+Полезные варианты:
+
+```bash
+./build-termux.sh --configure-only   # только meson setup
+./build-termux.sh --no-clean        # не удалять существующий build/
+```
+
+Если запускаете Meson вручную, сначала выдайте доступ каталогу и задайте пути:
 
 ```bash
 chmod 700 /data/data/com.termux/files/lib
-```
-
-Конфигурация:
-
-```bash
+export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$PREFIX/share/pkgconfig"
+export PKG_CONFIG_LIBDIR="$PKG_CONFIG_PATH"
 meson setup build --prefix="$PREFIX" \
-  -Dexamples=false \
-  -Dxwayland=enabled \
-  -Dsession=disabled \
-  -Dbackends=x11,termuxgui \
-  -Drenderers=gles2,vulkan \
-  -Dwerror=false
+  --libdir="$PREFIX/lib" --includedir="$PREFIX/include" \
+  --pkg-config-path="$PKG_CONFIG_PATH" \
+  -Dexamples=false -Dxwayland=enabled -Dsession=disabled \
+  -Dbackends=x11,termuxgui -Drenderers=gles2,vulkan -Dwerror=false
+ninja -C build
+ninja -C build install
 ```
 
 `-Dwerror=false` нужен потому, что Termux-патч использует `alloca()`, а wlroots
 по умолчанию собирается с `werror=true` и `-Walloca`.
 
-Сборка и установка:
-
-```bash
-ninja -C build
-ninja -C build install
-```
-
-Если каталог `build` уже существует после изменения настроек:
-
-```bash
-meson setup --reconfigure build --prefix="$PREFIX" \
-  -Dexamples=false \
-  -Dxwayland=enabled \
-  -Dsession=disabled \
-  -Dbackends=x11,termuxgui \
-  -Drenderers=gles2,vulkan \
-  -Dwerror=false
-```
+> Скрипт восстанавливает режим `000` у `/data/data/com.termux/files/lib` после
+> завершения. Если запускаете Meson вручную, верните режим сами:
+> `chmod 000 /data/data/com.termux/files/lib`.
 
 ### 3. Проверка
 
@@ -187,17 +190,22 @@ readelf -d "$PREFIX/lib/libwlroots-0.20.so" | grep termuxgui
 После изменения исходников:
 
 ```bash
-ninja -C build
-ninja -C build install
+./build-termux.sh --no-clean
 ```
 
-После изменения `meson.options`, `meson.build` или настроек:
+Полная пересборка с нуля (скрипт сам удаляет `build/`):
+
+```bash
+./build-termux.sh
+```
+
+Если меняли `meson.options`, `meson.build` или настройки, используйте полную
+пересборку или удалите каталог вручную:
 
 ```bash
 rm -rf build
+./build-termux.sh
 ```
-
-и повторите конфигурацию из раздела 2.
 
 Сбросить локальные изменения, сохранив уже применённые Termux-патчи:
 
@@ -236,12 +244,23 @@ pkg-config --modversion wlroots-0.20
 
 **`PermissionError: '/data/data/com.termux/files/lib'` при `meson setup`**
 
-В этом окружении есть пустой каталог с правами `000`, который Meson пытается
-прочитать при поиске библиотек:
+Meson 1.12+ читает `cc --print-search-dirs`, а Clang возвращает
+`$PREFIX/bin/../../lib` → `/data/data/com.termux/files/lib`. Если этот каталог
+существует с правами `000`, Meson падает с
+`[Errno 13] Permission denied`.
+
+Самый простой путь — `./build-termux.sh`: он временно выдаёт доступ и
+восстанавливает режим. При ручном запуске:
 
 ```bash
 chmod 700 /data/data/com.termux/files/lib
+# ... meson setup / ninja ...
+chmod 000 /data/data/com.termux/files/lib
 ```
+
+Если каталога нет — ничего делать не нужно. Другой `--prefix` или
+`PKG_CONFIG_LIBDIR` эту проблему не решает: путь приходит из
+`cc --print-search-dirs`, а не из pkg-config.
 
 **`error: use of undeclared identifier 'shm_open'`**
 
