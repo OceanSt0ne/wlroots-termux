@@ -14,6 +14,52 @@
 #include "render/gles2.h"
 #include "render/pixel_format.h"
 
+/* 10-bit alpha format detection and expansion */
+static bool is_10bit_alpha_format(uint32_t drm_format) {
+	return drm_format == DRM_FORMAT_ARGB2101010 || drm_format == DRM_FORMAT_ABGR2101010;
+}
+
+/* 8-bit formats that may carry 2-bit alpha in upper byte (from Zink) */
+static bool is_8bit_alpha_format(uint32_t drm_format) {
+	return drm_format == DRM_FORMAT_ARGB8888 || drm_format == DRM_FORMAT_ABGR8888;
+}
+
+/* Expand 2-bit alpha (0-3) to 8-bit (0-255) for 10-bit alpha formats */
+static void expand_10bit_alpha(void *data, size_t num_pixels, uint32_t drm_format) {
+	uint32_t *pixels = data;
+	for (size_t i = 0; i < num_pixels; i++) {
+		uint32_t pixel = pixels[i];
+		/* Alpha is in top 2 bits (bits 30-31) for both ARGB2101010 and ABGR2101010 */
+		uint32_t alpha2 = (pixel >> 30) & 0x3;
+		uint32_t rgb = pixel & 0x3FFFFFFF;
+		if (alpha2 > 0 && alpha2 < 4) {
+			uint32_t alpha8 = alpha2 * 85; /* 255/3 = 85 */
+			pixels[i] = rgb | (alpha8 << 30);
+		} else if (rgb != 0 && alpha2 == 0) {
+			/* Non-zero RGB but zero alpha -> make fully opaque */
+			pixels[i] = rgb | (0x3 << 30); /* alpha=3 -> 255 after expand, but we're done here */
+		}
+	}
+}
+
+/* Expand 2-bit alpha (0-3) in upper byte to 8-bit for 8-bit formats */
+static void expand_8bit_alpha(void *data, size_t num_pixels) {
+	uint32_t *pixels = data;
+	for (size_t i = 0; i < num_pixels; i++) {
+		uint32_t pixel = pixels[i];
+		/* Alpha is in bits 24-31 for both ARGB8888 and ABGR8888 */
+		uint8_t alpha = (pixel >> 24) & 0xFF;
+		uint32_t rgb = pixel & 0x00FFFFFF;
+		if (alpha > 0 && alpha <= 3) {
+			uint8_t alpha8 = alpha * 85; /* 255/3 = 85 */
+			pixels[i] = rgb | ((uint32_t)alpha8 << 24);
+		} else if (rgb != 0 && alpha == 0) {
+			/* Non-zero RGB but zero alpha -> make fully opaque */
+			pixels[i] = rgb | (0xFFu << 24);
+		}
+	}
+}
+
 static const struct wlr_texture_impl texture_impl;
 
 bool wlr_texture_is_gles2(struct wlr_texture *wlr_texture) {
@@ -76,6 +122,10 @@ static bool gles2_texture_update_from_buffer(struct wlr_texture *wlr_texture,
 	int rects_len = 0;
 	const pixman_box32_t *rects = pixman_region32_rectangles(damage, &rects_len);
 
+	bool is_10bit_alpha = is_10bit_alpha_format(texture->drm_format);
+	bool is_8bit_alpha = is_8bit_alpha_format(texture->drm_format);
+	void *temp_buffer = NULL;
+
 	for (int i = 0; i < rects_len; i++) {
 		pixman_box32_t rect = rects[i];
 
@@ -85,8 +135,38 @@ static bool gles2_texture_update_from_buffer(struct wlr_texture *wlr_texture,
 
 		int width = rect.x2 - rect.x1;
 		int height = rect.y2 - rect.y1;
+		void *upload_data = data;
+
+		if (is_10bit_alpha || is_8bit_alpha) {
+			size_t rect_offset = (rect.y1 * stride) + (rect.x1 * 4);
+			uint8_t *rect_data = (uint8_t *)data + rect_offset;
+
+			temp_buffer = malloc(width * height * 4);
+			if (temp_buffer) {
+				/* Copy the rect data to temp buffer */
+				size_t row_bytes = width * 4;
+				for (int y = 0; y < height; y++) {
+					memcpy((uint8_t *)temp_buffer + y * row_bytes,
+						rect_data + y * stride, row_bytes);
+				}
+				if (is_10bit_alpha) {
+					expand_10bit_alpha(temp_buffer, width * height, texture->drm_format);
+				} else {
+					expand_8bit_alpha(temp_buffer, width * height);
+				}
+				upload_data = temp_buffer;
+			}
+		}
+
+		glPixelStorei(GL_UNPACK_ROW_LENGTH_EXT, width);
+		glPixelStorei(GL_UNPACK_SKIP_PIXELS_EXT, 0);
+		glPixelStorei(GL_UNPACK_SKIP_ROWS_EXT, 0);
 		glTexSubImage2D(GL_TEXTURE_2D, 0, rect.x1, rect.y1, width, height,
-			fmt->gl_format, fmt->gl_type, data);
+			fmt->gl_format, fmt->gl_type, upload_data);
+
+		if (temp_buffer) {
+			free(temp_buffer);
+		}
 	}
 
 	glPixelStorei(GL_UNPACK_ROW_LENGTH_EXT, 0);
@@ -337,6 +417,27 @@ static struct wlr_texture *gles2_texture_from_pixels(
 
 	push_gles2_debug(renderer);
 
+	/* Handle 10-bit alpha formats (ARGB2101010, ABGR2101010) and 8-bit formats with 2-bit alpha (ARGB8888, ABGR8888) */
+	void *upload_data = (void *)data;
+	void *temp_buffer = NULL;
+	if (is_10bit_alpha_format(drm_format)) {
+		size_t num_pixels = width * height;
+		temp_buffer = malloc(width * height * 4);
+		if (temp_buffer) {
+			memcpy(temp_buffer, data, width * height * 4);
+			expand_10bit_alpha(temp_buffer, num_pixels, drm_format);
+			upload_data = temp_buffer;
+		}
+	} else if (is_8bit_alpha_format(drm_format)) {
+		size_t num_pixels = width * height;
+		temp_buffer = malloc(width * height * 4);
+		if (temp_buffer) {
+			memcpy(temp_buffer, data, width * height * 4);
+			expand_8bit_alpha(temp_buffer, num_pixels);
+			upload_data = temp_buffer;
+		}
+	}
+
 	glGenTextures(1, &texture->tex);
 	glBindTexture(GL_TEXTURE_2D, texture->tex);
 
@@ -344,8 +445,12 @@ static struct wlr_texture *gles2_texture_from_pixels(
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 	glPixelStorei(GL_UNPACK_ROW_LENGTH_EXT, stride / drm_fmt->bytes_per_block);
 	glTexImage2D(GL_TEXTURE_2D, 0, internal_format, width, height, 0,
-		fmt->gl_format, fmt->gl_type, data);
+		fmt->gl_format, fmt->gl_type, upload_data);
 	glPixelStorei(GL_UNPACK_ROW_LENGTH_EXT, 0);
+
+	if (temp_buffer) {
+		free(temp_buffer);
+	}
 
 	glBindTexture(GL_TEXTURE_2D, 0);
 
@@ -416,7 +521,7 @@ struct wlr_texture *gles2_texture_from_buffer(struct wlr_renderer *wlr_renderer,
 	uint32_t format;
 	size_t stride;
 	struct wlr_dmabuf_attributes dmabuf;
-	if (wlr_buffer_get_dmabuf(buffer, &dmabuf)) {
+	if (!getenv("MANGO_NO_DMABUF") && wlr_buffer_get_dmabuf(buffer, &dmabuf)) {
 		return gles2_texture_from_dmabuf(renderer, buffer, &dmabuf);
 	} else if (wlr_buffer_begin_data_ptr_access(buffer,
 			WLR_BUFFER_DATA_PTR_ACCESS_READ, &data, &format, &stride)) {

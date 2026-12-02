@@ -5,7 +5,7 @@
 #include <wayland-server-core.h>
 #include <wlr/render/drm_format_set.h>
 
-#define WLR_SWAPCHAIN_CAP 4
+#define WLR_SWAPCHAIN_CAP 8
 
 struct wlr_swapchain_slot {
 	struct wlr_buffer *buffer;

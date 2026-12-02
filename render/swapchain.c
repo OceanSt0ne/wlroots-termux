@@ -91,9 +91,29 @@ struct wlr_buffer *wlr_swapchain_acquire(struct wlr_swapchain *swapchain) {
 		}
 		free_slot = slot;
 	}
+
+	// All slots are acquired (stuck). Forcefully recycle the oldest acquired slot.
 	if (free_slot == NULL) {
-		wlr_log(WLR_ERROR, "No free output buffer slot");
-		return NULL;
+		wlr_log(WLR_DEBUG, "All swapchain slots acquired, recycling oldest");
+		// Pick the first acquired slot (oldest in pool order)
+		for (size_t i = 0; i < WLR_SWAPCHAIN_CAP; i++) {
+			struct wlr_swapchain_slot *slot = &swapchain->slots[i];
+			if (slot->acquired && slot->buffer != NULL) {
+				// Forcefully release this slot
+				if (!wl_list_empty(&slot->release.link)) {
+					wl_list_remove(&slot->release.link);
+				}
+				wlr_buffer_drop(slot->buffer);
+				slot->acquired = false;
+				slot->buffer = NULL;
+				free_slot = slot;
+				break;
+			}
+		}
+		if (free_slot == NULL) {
+			wlr_log(WLR_ERROR, "No free output buffer slot and no slot to recycle");
+			return NULL;
+		}
 	}
 
 	if (swapchain->allocator == NULL) {

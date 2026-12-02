@@ -3,13 +3,16 @@
 Pluggable, composable, unopinionated modules for building a Wayland
 compositor. Upstream project: <https://gitlab.freedesktop.org/wlroots/wlroots>.
 
-В этом репозитории уже применены официальные Termux-патчи для wlroots 0.20.2:
-реализация `shm_open`, исправленные пути Xwayland и backend Termux:GUI.
-Дополнительно патчить ничего не нужно — можно сразу собирать.
+В этом репозитории уже применены официальные Termux-патчи для wlroots 0.20.2
+(реализация `shm_open`, исправленные пути Xwayland и backend Termux:GUI), а
+также дополнительные патчи, необходимые для корректной работы `noctalia` в
+`mango-termux` на Android/Termux. Дополнительно патчить ничего не нужно —
+можно сразу собирать.
 
 ## Содержание
 
 - [Важно знать](#важно-знать)
+- [Зачем нужен этот форк](#зачем-нужен-этот-форк)
 - [Быстрый вариант: готовый пакет](#быстрый-вариант-готовый-пакет)
 - [Сборка из этого репозитория](#сборка-из-этого-репозитория)
   - [1. Зависимости](#1-зависимости)
@@ -20,6 +23,7 @@ compositor. Upstream project: <https://gitlab.freedesktop.org/wlroots/wlroots>.
   - [6. Устранение неполадок](#6-устранение-неполадок)
 - [Что устанавливается](#что-устанавливается)
 - [Применённые Termux-патчи](#применённые-termux-патчи)
+- [Дополнительные патчи для mango-termux / Noctalia](#дополнительные-патчи-для-mango-termux--noctalia)
 - [Проверенное окружение](#проверенное-окружение)
 - [Лицензия](#лицензия)
 
@@ -37,14 +41,43 @@ compositor. Upstream project: <https://gitlab.freedesktop.org/wlroots/wlroots>.
   (`/data/data/com.termux/files/usr`), `sudo` не нужен.
 - Сборка проверена: `meson setup` и `ninja` завершаются успешно.
 
+## Зачем нужен этот форк
+
+Базовый `mango` может работать и на стоковом пакете `wlroots` из репозитория
+Termux. Этот форк нужен в первую очередь для **Noctalia** в `mango-termux`:
+на Android/Termux без доступного `/dev/dri/renderD128` и DRI3 стоковый
+`wlroots` 0.20.2 теряет буферы X11-вывода и не успевает освобождать слоты
+swapchain, из-за чего оболочка Noctalia может не отрисоваться или получить
+чёрный/пустой слой.
+
+Дополнительные изменения в этом репозитории:
+
+- `WLR_SWAPCHAIN_CAP` увеличен с 4 до 8 и добавлена переработка «застрявших»
+  слотов swapchain — это устраняет исчерпание буферов при KGSL/Zink.
+- X11-бэкенд освобождает буферы сразу, если DRI3 недоступен (события
+  `Present` в этом случае не приходят).
+- `WLR_SHM_8BIT_ONLY=1` ограничивает `wl_shm` форматами `ARGB8888`/`XRGB8888`,
+  чтобы Mesa EGL выбирала 8-битные конфиги вместо 10-битных.
+- `MANGO_NO_DMABUF` управляет глобалом `zwp_linux_dmabuf_v1`: в
+  `mango-termux` по умолчанию `MANGO_NO_DMABUF=0` (dmabuf включён), а
+  `1/true/yes/on` его отключают. В wlroots флаг подавляет дублирующее
+  создание глобала; основной глобал создаёт `mango` в `src/main.c`.
+- Диапазон Xwayland-дисплеев увеличен до `:256`, чтобы не конфликтовать с
+  уже занятым `:0` от Termux:X11.
+- Добавлена обработка 10-битных и 8-битных форматов с 2-битной альфой,
+  которую Zink может записывать в старшие биты.
+
+Если Noctalia не нужна, можно остаться на стоковом `wlroots` — см. раздел
+[Откат к пакету Termux](#5-откат-к-пакету-termux).
+
 ## Быстрый вариант: готовый пакет
 
 Если не нужно собирать именно это дерево, готовый wlroots ставится из репозитория
 Termux:
 
 ```bash
-pkg install x11-repo
-pkg install wlroots
+apt install x11-repo
+apt install wlroots
 ```
 
 Проверка:
@@ -54,19 +87,22 @@ pkg show wlroots
 pkg-config --modversion wlroots-0.20
 ```
 
+Стоковый пакет подходит для базового `mango`, но не содержит патчей для
+Noctalia. Для Noctalia собирайте этот репозиторий.
+
 ## Сборка из этого репозитория
 
 Все команды выполняются из корня репозитория:
 
 ```bash
-cd ~/Projects/wlroots-0.20
+cd ~/wlroots-termux
 ```
 
 ### 1. Зависимости
 
 ```bash
-pkg install x11-repo
-pkg install meson ninja clang pkg-config patch git \
+apt install x11-repo
+apt install meson ninja clang pkg-config patch git \
   libwayland libwayland-protocols libdrm libxkbcommon libpixman \
   libglvnd-dev mesa-dev vulkan-loader-generic vulkan-headers glslang \
   libxcb xcb-util-renderutil xcb-util-wm xwayland littlecms termux-gui-c
@@ -182,19 +218,14 @@ git clean -fd
 
 ### 5. Откат к пакету Termux
 
-Сборка из исходников заменяет файлы пакета `wlroots`. Вернуть пакетный вариант:
+Сборка из исходников заменяет файлы пакета `wlroots`. Вернуть стоковый
+пакетный вариант:
 
 ```bash
-pkg reinstall wlroots
+apt install --reinstall wlroots
 ```
 
-или:
-
-```bash
-apt reinstall wlroots
-```
-
-Проверить, какой файл установлен:
+Убедиться, что установлен именно пакет:
 
 ```bash
 dpkg -S "$PREFIX/lib/libwlroots-0.20.so"
@@ -222,19 +253,19 @@ chmod 700 /data/data/com.termux/files/lib
 Не установлены зависимости:
 
 ```bash
-pkg install libwayland libwayland-protocols libdrm libxkbcommon libpixman
+apt install libwayland libwayland-protocols libdrm libxkbcommon libpixman
 ```
 
 **`Dependency "xcb-renderutil" not found`**
 
 ```bash
-pkg install libxcb xcb-util-renderutil xcb-util-wm
+apt install libxcb xcb-util-renderutil xcb-util-wm
 ```
 
 **`Dependency "vulkan" not found` или `glslang not found`**
 
 ```bash
-pkg install vulkan-loader-generic vulkan-headers glslang
+apt install vulkan-loader-generic vulkan-headers glslang
 ```
 
 Либо отключите Vulkan-рендерер: `-Drenderers=gles2`.
@@ -242,7 +273,7 @@ pkg install vulkan-loader-generic vulkan-headers glslang
 **`Dependency "termuxgui" not found`**
 
 ```bash
-pkg install termux-gui-c
+apt install termux-gui-c
 ```
 
 **`ERROR: Session support is required for the DRM or libinput backends`**
@@ -297,16 +328,35 @@ pkg-config --modversion wlroots-0.20
   `render/vulkan/renderer.c`, `render/vulkan/vulkan.c`,
   `render/wlr_renderer.c`, `types/wlr_linux_dmabuf_v1.c` — правки для Android.
 
+## Дополнительные патчи для mango-termux / Noctalia
+
+Эти изменения не входят в официальный пакет Termux и нужны для стабильной
+работы Noctalia на Android:
+
+| Файл | Изменение |
+| --- | --- |
+| `include/wlr/render/swapchain.h` | `WLR_SWAPCHAIN_CAP` 4 → 8 |
+| `render/swapchain.c` | переработка «застрявших» слотов вместо ошибки `No free output buffer slot` |
+| `backend/x11/output.c`, `include/backend/x11.h` | немедленное освобождение буфера при отсутствии DRI3 |
+| `types/wlr_shm.c` | `WLR_SHM_8BIT_ONLY=1` → только `ARGB8888`/`XRGB8888` |
+| `render/wlr_renderer.c` | `MANGO_NO_DMABUF` подавляет дублирующее создание `zwp_linux_dmabuf_v1` |
+| `xwayland/sockets.c` | диапазон дисплеев Xwayland до `:256` |
+| `render/gles2/texture.c`, `render/pixman/renderer.c` | обработка 2-битной альфы Zink в 10/8-битных форматах |
+
+`WLR_SWAPCHAIN_CAP=8` и немедленное освобождение X11-буферов особенно важны
+для `mango-termux`: без них при KGSL/Zink накапливаются занятые слоты, и
+композитор перестаёт получать буферы для вывода.
+
 ## Проверенное окружение
 
 - Termux, Android, `aarch64`
 - clang 21.1.8
-- Meson 1.12.1, Ninja 1.12.1
+- Meson 1.12.1, Ninja 1.13.2
 - wlroots 0.20.2
 - Wayland 1.26.0, wayland-protocols 1.49
 - libdrm 2.4.134, libxkbcommon 1.13.2, pixman 0.46.4
-- Mesa/GBM 26.2.6, Vulkan loader 1.4.368, glslang
-- Xwayland 24.1.14, xcb 1.17.0
+- Mesa/GBM 26.3.1, Vulkan loader 1.4.369, glslang 16.6.0
+- Xwayland 24.1.15, xcb 1.17.0
 - termux-gui-c 0.1.3-9
 
 Проверенная конфигурация Meson:

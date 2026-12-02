@@ -118,6 +118,7 @@ struct wlr_x11_buffer {
 	struct wl_list link; // wlr_x11_output.buffers
 	struct wl_listener buffer_destroy;
 	size_t n_busy;
+	bool is_shm;
 };
 
 struct wlr_x11_format {

@@ -303,10 +303,12 @@ static struct wlr_x11_buffer *create_x11_buffer(struct wlr_x11_output *output,
 
 	struct wlr_dmabuf_attributes dmabuf_attrs;
 	struct wlr_shm_attributes shm_attrs;
+	bool is_shm = false;
 	if (wlr_buffer_get_dmabuf(wlr_buffer, &dmabuf_attrs)) {
 		pixmap = import_dmabuf(output, &dmabuf_attrs);
 	} else if (wlr_buffer_get_shm(wlr_buffer, &shm_attrs)) {
 		pixmap = import_shm(output, &shm_attrs);
+		is_shm = true;
 	}
 
 	if (pixmap == XCB_PIXMAP_NONE) {
@@ -322,6 +324,7 @@ static struct wlr_x11_buffer *create_x11_buffer(struct wlr_x11_output *output,
 	buffer->n_busy = 1;
 	buffer->pixmap = pixmap;
 	buffer->x11 = x11;
+	buffer->is_shm = is_shm;
 	wl_list_insert(&output->buffers, &buffer->link);
 
 	buffer->buffer_destroy.notify = buffer_handle_buffer_destroy;
@@ -394,6 +397,14 @@ static bool output_commit_buffer(struct wlr_x11_output *output,
 
 	if (region != XCB_NONE) {
 		xcb_xfixes_destroy_region(x11->xcb, region);
+	}
+
+	// If DRI3 is not available, Present events won't fire for any buffer type,
+// so release immediately for all buffer types (SHM, DMA-BUF/AHB, etc.)
+	if (!x11->have_dri3) {
+		assert(x11_buffer->n_busy > 0);
+		x11_buffer->n_busy--;
+		wlr_buffer_unlock(x11_buffer->buffer);
 	}
 
 	return true;
@@ -764,9 +775,12 @@ void handle_x11_present_event(struct wlr_x11_backend *x11,
 			return;
 		}
 
-		assert(buffer->n_busy > 0);
-		buffer->n_busy--;
-		wlr_buffer_unlock(buffer->buffer); // may destroy buffer
+		// Skip all buffers when DRI3 is not available (they were already released immediately)
+		if (buffer->x11->have_dri3) {
+			assert(buffer->n_busy > 0);
+			buffer->n_busy--;
+			wlr_buffer_unlock(buffer->buffer); // may destroy buffer
+		}
 		break;
 	case XCB_PRESENT_COMPLETE_NOTIFY:;
 		xcb_present_complete_notify_event_t *complete_notify =

@@ -560,18 +560,33 @@ struct wlr_shm *wlr_shm_create_with_renderer(struct wl_display *display,
 		return NULL;
 	}
 
-	size_t formats_len = format_set->len;
-	uint32_t *formats = calloc(formats_len, sizeof(formats[0]));
-	if (formats == NULL) {
+	/* Allow restricting wl_shm to 8-bit ARGB8888/XRGB8888 only
+	 * via WLR_SHM_8BIT_ONLY=1 to force Mesa EGL to pick 8-bit configs
+	 * instead of 10-bit/float configs that cause alpha issues. */
+	bool shm_8bit_only = getenv("WLR_SHM_8BIT_ONLY") != NULL;
+
+	size_t formats_len = 0;
+	uint32_t formats[32] = {0};
+
+	for (size_t i = 0; i < format_set->len; i++) {
+		uint32_t fmt = format_set->formats[i].format;
+		if (shm_8bit_only) {
+			/* Only allow 8-bit ARGB8888 and XRGB8888 for wl_shm
+			 * to force Mesa EGL config selection to 8-bit RGBA8888. */
+			if (fmt == DRM_FORMAT_ARGB8888 || fmt == DRM_FORMAT_XRGB8888) {
+				formats[formats_len++] = fmt;
+			}
+		} else {
+			formats[formats_len++] = fmt;
+		}
+	}
+
+	if (formats_len == 0) {
+		wlr_log(WLR_ERROR, "Failed to initialize wl_shm: no suitable formats");
 		return NULL;
 	}
 
-	for (size_t i = 0; i < format_set->len; i++) {
-		formats[i] = format_set->formats[i].format;
-	}
-
 	struct wlr_shm *shm = wlr_shm_create(display, version, formats, formats_len);
-	free(formats);
 	return shm;
 }
 

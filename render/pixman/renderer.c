@@ -241,6 +241,42 @@ static struct wlr_pixman_texture *pixman_texture_create(
 	return texture;
 }
 
+/* Expand 2-bit alpha (0-3) to 8-bit (0-255) for 10-bit alpha formats */
+static void expand_10bit_alpha_pixman(void *data, size_t num_pixels, uint32_t drm_format) {
+	uint32_t *pixels = data;
+	for (size_t i = 0; i < num_pixels; i++) {
+		uint32_t pixel = pixels[i];
+		/* Alpha is in top 2 bits (bits 30-31) for both ARGB2101010 and ABGR2101010 */
+		uint32_t alpha2 = (pixel >> 30) & 0x3;
+		uint32_t rgb = pixel & 0x3FFFFFFF;
+		if (alpha2 > 0 && alpha2 < 4) {
+			uint32_t alpha8 = alpha2 * 85; /* 255/3 = 85 */
+			pixels[i] = rgb | (alpha8 << 30);
+		} else if (rgb != 0 && alpha2 == 0) {
+			/* Non-zero RGB but zero alpha -> make fully opaque */
+			pixels[i] = rgb | (0x3 << 30);
+		}
+	}
+}
+
+/* Expand 2-bit alpha (0-3) in upper byte to 8-bit for 8-bit formats */
+static void expand_8bit_alpha_pixman(void *data, size_t num_pixels) {
+	uint32_t *pixels = data;
+	for (size_t i = 0; i < num_pixels; i++) {
+		uint32_t pixel = pixels[i];
+		/* Alpha is in bits 24-31 for both ARGB8888 and ABGR8888 */
+		uint8_t alpha = (pixel >> 24) & 0xFF;
+		uint32_t rgb = pixel & 0x00FFFFFF;
+		if (alpha > 0 && alpha <= 3) {
+			uint8_t alpha8 = alpha * 85; /* 255/3 = 85 */
+			pixels[i] = rgb | ((uint32_t)alpha8 << 24);
+		} else if (rgb != 0 && alpha == 0) {
+			/* Non-zero RGB but zero alpha -> make fully opaque */
+			pixels[i] = rgb | (0xFFu << 24);
+		}
+	}
+}
+
 static struct wlr_texture *pixman_texture_from_buffer(
 		struct wlr_renderer *wlr_renderer, struct wlr_buffer *buffer) {
 	struct wlr_pixman_renderer *renderer = get_renderer(wlr_renderer);
@@ -254,22 +290,59 @@ static struct wlr_texture *pixman_texture_from_buffer(
 	}
 	wlr_buffer_end_data_ptr_access(buffer);
 
+	bool is_10bit_alpha = (drm_format == DRM_FORMAT_ARGB2101010 || drm_format == DRM_FORMAT_ABGR2101010);
+	bool is_8bit_alpha = (drm_format == DRM_FORMAT_ARGB8888 || drm_format == DRM_FORMAT_ABGR8888);
+	void *image_data = data;
+	pixman_format_code_t image_format = 0;
+	void *temp_buffer = NULL;
+
+	if (is_10bit_alpha || is_8bit_alpha) {
+		size_t num_pixels = buffer->width * buffer->height;
+		temp_buffer = malloc(num_pixels * 4);
+		if (temp_buffer) {
+			memcpy(temp_buffer, data, num_pixels * 4);
+			if (is_10bit_alpha) {
+				expand_10bit_alpha_pixman(temp_buffer, num_pixels, drm_format);
+				/* Use 8-bit alpha pixman format instead of 2-bit alpha format */
+				if (drm_format == DRM_FORMAT_ARGB2101010) {
+					image_format = PIXMAN_a8r8g8b8;
+				} else {
+					image_format = PIXMAN_a8b8g8r8;
+				}
+			} else {
+				expand_8bit_alpha_pixman(temp_buffer, num_pixels);
+				/* Keep 8-bit alpha format */
+				if (drm_format == DRM_FORMAT_ARGB8888) {
+					image_format = PIXMAN_a8r8g8b8;
+				} else {
+					image_format = PIXMAN_a8b8g8r8;
+				}
+			}
+			image_data = temp_buffer;
+		}
+	}
+
 	struct wlr_pixman_texture *texture = pixman_texture_create(renderer,
 		drm_format, buffer->width, buffer->height);
 	if (texture == NULL) {
+		if (temp_buffer) free(temp_buffer);
 		return NULL;
 	}
 
-	texture->image = pixman_image_create_bits_no_clear(texture->format,
-		buffer->width, buffer->height, data, stride);
+	pixman_format_code_t format_to_use = image_format ? image_format : texture->format;
+	texture->image = pixman_image_create_bits_no_clear(format_to_use,
+		buffer->width, buffer->height, image_data, stride);
 	if (!texture->image) {
 		wlr_log(WLR_ERROR, "Failed to create pixman image");
 		wl_list_remove(&texture->link);
 		free(texture);
+		if (temp_buffer) free(temp_buffer);
 		return NULL;
 	}
 
 	texture->buffer = wlr_buffer_lock(buffer);
+
+	if (temp_buffer) free(temp_buffer);
 
 	return &texture->wlr_texture;
 }
