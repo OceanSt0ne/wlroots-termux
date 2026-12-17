@@ -14,6 +14,7 @@
 #include <wlr/types/wlr_shm.h>
 #include <wlr/util/log.h>
 #include "render/pixel_format.h"
+#include "util/env.h"
 
 #ifdef __STDC_NO_ATOMICS__
 #error "C11 atomics are required"
@@ -563,7 +564,7 @@ struct wlr_shm *wlr_shm_create_with_renderer(struct wl_display *display,
 	/* Allow restricting wl_shm to 8-bit ARGB8888/XRGB8888 only
 	 * via WLR_SHM_8BIT_ONLY=1 to force Mesa EGL to pick 8-bit configs
 	 * instead of 10-bit/float configs that cause alpha issues. */
-	bool shm_8bit_only = getenv("WLR_SHM_8BIT_ONLY") != NULL;
+	bool shm_8bit_only = env_parse_bool_loose("WLR_SHM_8BIT_ONLY");
 
 	size_t formats_len = 0;
 	uint32_t formats[32] = {0};

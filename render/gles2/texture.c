@@ -13,6 +13,7 @@
 #include "render/egl.h"
 #include "render/gles2.h"
 #include "render/pixel_format.h"
+#include "util/env.h"
 
 /* 10-bit alpha format detection and expansion */
 static bool is_10bit_alpha_format(uint32_t drm_format) {
@@ -521,7 +522,7 @@ struct wlr_texture *gles2_texture_from_buffer(struct wlr_renderer *wlr_renderer,
 	uint32_t format;
 	size_t stride;
 	struct wlr_dmabuf_attributes dmabuf;
-	if (!getenv("MANGO_NO_DMABUF") && wlr_buffer_get_dmabuf(buffer, &dmabuf)) {
+	if (!env_parse_bool_loose("MANGO_NO_DMABUF") && wlr_buffer_get_dmabuf(buffer, &dmabuf)) {
 		return gles2_texture_from_dmabuf(renderer, buffer, &dmabuf);
 	} else if (wlr_buffer_begin_data_ptr_access(buffer,
 			WLR_BUFFER_DATA_PTR_ACCESS_READ, &data, &format, &stride)) {

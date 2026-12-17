@@ -86,7 +86,7 @@ bool wlr_renderer_init_wl_display(struct wlr_renderer *r,
 		return false;
 	}
 
-	if (!getenv("MANGO_NO_DMABUF") && wlr_renderer_get_texture_formats(r, WLR_BUFFER_CAP_DMABUF) != NULL &&
+	if (!env_parse_bool_loose("MANGO_NO_DMABUF") && wlr_renderer_get_texture_formats(r, WLR_BUFFER_CAP_DMABUF) != NULL &&
 #ifndef __TERMUX__
 			wlr_renderer_get_drm_fd(r) >= 0 &&
 #endif

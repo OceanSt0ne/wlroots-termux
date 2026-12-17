@@ -12,6 +12,14 @@
 bool env_parse_bool(const char *option);
 
 /**
+ * Parse a bool from an environment variable without logging.
+ *
+ * Unset, empty, and case-insensitive "0", "false", "no", "off" are false.
+ * Any other non-empty value is true.
+ */
+bool env_parse_bool_loose(const char *option);
+
+/**
  * Pick a choice from an environment variable.
  *
  * On success, the choice index is returned. On error, zero is returned.

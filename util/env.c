@@ -1,5 +1,6 @@
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <wlr/util/log.h>
 #include "util/env.h"
 
@@ -17,6 +18,18 @@ bool env_parse_bool(const char *option) {
 
 	wlr_log(WLR_ERROR, "Unknown %s option: %s", option, env);
 	return false;
+}
+
+bool env_parse_bool_loose(const char *option) {
+	const char *env = getenv(option);
+	if (env == NULL || env[0] == '\0') {
+		return false;
+	}
+	if (strcasecmp(env, "0") == 0 || strcasecmp(env, "false") == 0 ||
+			strcasecmp(env, "no") == 0 || strcasecmp(env, "off") == 0) {
+		return false;
+	}
+	return true;
 }
 
 size_t env_parse_switch(const char *option, const char **switches) {
