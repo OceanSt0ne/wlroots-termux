@@ -136,14 +136,17 @@ apt install meson ninja clang pkg-config patch git \
 - задаёт `PKG_CONFIG_PATH` / `PKG_CONFIG_LIBDIR` и передаёт
   `--pkg-config-path`, `--libdir="$PREFIX/lib"`, `--includedir="$PREFIX/include"`;
 - запускает `meson setup build` с
+  `--buildtype=release -Doptimization=3` и
   `-Dexamples=false -Dxwayland=enabled -Dsession=disabled -Dbackends=x11,termuxgui -Drenderers=gles2,vulkan -Dwerror=false`;
+  при `--no-clean` на уже сконфигурированном `build/` используется
+  `meson setup --reconfigure`;
 - выполняет `ninja -C build` и `ninja -C build install`.
 
 Полезные варианты:
 
 ```bash
 ./build-termux.sh --configure-only   # только meson setup
-./build-termux.sh --no-clean        # не удалять существующий build/
+./build-termux.sh --no-clean        # переконфигурировать существующий build/ через --reconfigure
 ```
 
 Если запускаете Meson вручную, сначала выдайте доступ каталогу и задайте пути:
@@ -155,6 +158,7 @@ export PKG_CONFIG_LIBDIR="$PKG_CONFIG_PATH"
 meson setup build --prefix="$PREFIX" \
   --libdir="$PREFIX/lib" --includedir="$PREFIX/include" \
   --pkg-config-path="$PKG_CONFIG_PATH" \
+  --buildtype=release -Doptimization=3 \
   -Dexamples=false -Dxwayland=enabled -Dsession=disabled \
   -Dbackends=x11,termuxgui -Drenderers=gles2,vulkan -Dwerror=false
 ninja -C build

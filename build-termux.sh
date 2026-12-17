@@ -93,11 +93,18 @@ if ((clean)); then
   rm -rf "$build_dir"
 fi
 
-meson setup "$build_dir" \
+meson_setup=(meson setup)
+if ((!clean)) && [[ -f "$build_dir/build.ninja" ]]; then
+  meson_setup+=(--reconfigure)
+fi
+
+"${meson_setup[@]}" "$build_dir" \
   --prefix="$PREFIX" \
   --libdir="$PREFIX/lib" \
   --includedir="$PREFIX/include" \
   --pkg-config-path="$pkg_config_paths" \
+  --buildtype=release \
+  -Doptimization=3 \
   -Dexamples=false \
   -Dxwayland=enabled \
   -Dsession=disabled \
