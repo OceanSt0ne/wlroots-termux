@@ -130,7 +130,11 @@ void handle_x11_xinput_event(struct wlr_x11_backend *x11,
 
 		wlr_keyboard_notify_modifiers(&x11->keyboard, ev->mods.base,
 			ev->mods.latched, ev->mods.locked, ev->group.effective);
-		send_key_event(x11, ev->detail - 8, WL_KEYBOARD_KEY_STATE_PRESSED, ev->time);
+		uint32_t keycode = ev->detail - 8;
+		if (keycode < 256) {
+			x11->keys_pressed[keycode] = true;
+		}
+		send_key_event(x11, keycode, WL_KEYBOARD_KEY_STATE_PRESSED, ev->time);
 		x11->time = ev->time;
 		break;
 	}
@@ -140,7 +144,11 @@ void handle_x11_xinput_event(struct wlr_x11_backend *x11,
 
 		wlr_keyboard_notify_modifiers(&x11->keyboard, ev->mods.base,
 			ev->mods.latched, ev->mods.locked, ev->group.effective);
-		send_key_event(x11, ev->detail - 8, WL_KEYBOARD_KEY_STATE_RELEASED, ev->time);
+		uint32_t keycode = ev->detail - 8;
+		if (keycode < 256) {
+			x11->keys_pressed[keycode] = false;
+		}
+		send_key_event(x11, keycode, WL_KEYBOARD_KEY_STATE_RELEASED, ev->time);
 		x11->time = ev->time;
 		break;
 	}
@@ -285,6 +293,15 @@ void handle_x11_xinput_event(struct wlr_x11_backend *x11,
 		x11->time = ev->time;
 		break;
 	}
+	}
+}
+
+void x11_release_all_keys(struct wlr_x11_backend *x11) {
+	for (size_t i = 0; i < 256; i++) {
+		if (x11->keys_pressed[i]) {
+			x11->keys_pressed[i] = false;
+			send_key_event(x11, i, WL_KEYBOARD_KEY_STATE_RELEASED, x11->time);
+		}
 	}
 }
 

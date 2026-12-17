@@ -81,6 +81,7 @@ struct wlr_x11_backend {
 	struct wl_list outputs; // wlr_x11_output.link
 
 	struct wlr_keyboard keyboard;
+	bool keys_pressed[256];
 
 	int drm_fd;
 	struct wlr_drm_format_set dri3_formats;
@@ -137,6 +138,7 @@ extern const struct wlr_touch_impl x11_touch_impl;
 
 void handle_x11_xinput_event(struct wlr_x11_backend *x11,
 		xcb_ge_generic_event_t *event);
+void x11_release_all_keys(struct wlr_x11_backend *x11);
 void update_x11_pointer_position(struct wlr_x11_output *output,
 	xcb_timestamp_t time);
 
